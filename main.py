@@ -35,6 +35,7 @@ import event_verification
 import scraped_auto_approval
 from translations import get_event_translation
 from ratelimit import client_ip
+from query_timing import QueryTimingMiddleware
 from post_sources import source_details, organizer_name, is_gsu_source, GSU_NAME
 from newsletter import unsubscribe_by_token
 
@@ -81,6 +82,9 @@ api.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler) # typ
 origins = [
     os.getenv("FRONTEND_URL", "http://localhost:3000"),
 ]
+
+# Logs requests that run many queries or spend long in the DB (see query_timing.py).
+api.add_middleware(QueryTimingMiddleware)
 
 api.add_middleware(
     CORSMiddleware,

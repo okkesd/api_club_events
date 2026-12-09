@@ -5,6 +5,8 @@ from sqlalchemy.orm import sessionmaker
 from dotenv import load_dotenv
 import os
 
+import query_timing
+
 load_dotenv()
 
 # --- CONFIGURATION ---
@@ -34,6 +36,9 @@ else:
         SQLALCHEMY_DATABASE_URL,
         connect_args={"check_same_thread": False}
     )
+
+# Slow-query and per-request DB time logging (see query_timing.py).
+query_timing.install(engine)
 
 # --- THE SESSION ---
 # This is what you use to talk to the DB in your endpoints
