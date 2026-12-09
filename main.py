@@ -508,7 +508,9 @@ def handle_event_translation(
 
 # get single event
 @api.get("/events/{event_id}", response_model=schemas.SingleEventResponse)
-async def handle_events(event_id: str, request: Request, db: Session = Depends(database.get_db), token: str = Depends(verify_api_key),):
+# Plain def: FastAPI runs it in the threadpool. As `async def` its blocking DB
+# calls held up the event loop, and with it every other request in flight.
+def handle_events(event_id: str, request: Request, db: Session = Depends(database.get_db), token: str = Depends(verify_api_key),):
 
     try:
 
@@ -526,36 +528,40 @@ async def handle_events(event_id: str, request: Request, db: Session = Depends(d
 
         visitor_id = get_visitor_id(request)
         has_liked = False
+        first_view = False
 
         if visitor_id:
-            # Deduplicated view count — only track when visitor is identified
-            already_viewed = db.execute(
-                select(models.EventView).where(
-                    models.EventView.event_id == event_id,
-                    models.EventView.visitor_id == visitor_id,
+            # One round trip for both per-visitor flags.
+            already_viewed, has_liked = db.execute(
+                select(
+                    select(models.EventView.id).where(
+                        models.EventView.event_id == event_id,
+                        models.EventView.visitor_id == visitor_id,
+                    ).exists(),
+                    select(models.EventLike.id).where(
+                        models.EventLike.event_id == event_id,
+                        models.EventLike.visitor_id == visitor_id,
+                    ).exists(),
                 )
-            ).scalar()
+            ).one()
             if not already_viewed:
-                # Savepoint: a concurrent first view by the same visitor hits the
-                # unique constraint; treat it as already viewed instead of a 500.
+                # Deduplicated view count. Savepoint: a concurrent first view by the
+                # same visitor hits the unique constraint; treat it as already viewed
+                # instead of a 500.
                 try:
                     with db.begin_nested():
                         db.add(models.EventView(event_id=event_id, visitor_id=visitor_id))
                         # SQL-side increment; Python `+= 1` loses concurrent updates.
                         event.view_count = models.Event.view_count + 1
-                    db.commit()
+                    first_view = True
                 except IntegrityError:
-                    db.rollback()
+                    pass
 
-            # Check if this visitor has liked the event
-            has_liked = db.execute(
-                select(models.EventLike).where(
-                    models.EventLike.event_id == event_id,
-                    models.EventLike.visitor_id == visitor_id,
-                )
-            ).scalar() is not None
-
+        # Build the response before committing: a commit expires the event and its
+        # relationships, and reading them afterwards reloads each one.
         event_complex = map_event_to_response(event, has_liked=has_liked)
+        if first_view:
+            db.commit()
 
         return schemas.SingleEventResponse(success=True, data=event_complex)
             
