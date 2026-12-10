@@ -224,6 +224,11 @@ class EventLikeResponse(CamelModel):
     data: EventLikeData
 
 
+class EventViewResponse(CamelModel):
+    success: bool
+    counted: bool
+
+
 class EventTranslationRequest(CamelModel):
     model_config = ConfigDict(extra="forbid")
     target_language: Literal["en", "fr"]
