@@ -1,3 +1,4 @@
+import re
 import uuid
 import requests
 import os
@@ -532,43 +533,18 @@ def handle_events(event_id: str, request: Request, db: Session = Depends(databas
         if not event:
             raise HTTPException(404, detail="Event not found")
 
+        # Views are recorded by the page's own POST /events/{id}/view after it loads,
+        # so server renders for crawlers (no cookie, a fresh visitor id each time) do
+        # not count. This request only reports whether this visitor liked the event.
         visitor_id = get_visitor_id(request)
-        has_liked = False
-        first_view = False
+        has_liked = bool(visitor_id) and db.execute(
+            select(select(models.EventLike.id).where(
+                models.EventLike.event_id == event_id,
+                models.EventLike.visitor_id == visitor_id,
+            ).exists())
+        ).scalar()
 
-        if visitor_id:
-            # One round trip for both per-visitor flags.
-            already_viewed, has_liked = db.execute(
-                select(
-                    select(models.EventView.id).where(
-                        models.EventView.event_id == event_id,
-                        models.EventView.visitor_id == visitor_id,
-                    ).exists(),
-                    select(models.EventLike.id).where(
-                        models.EventLike.event_id == event_id,
-                        models.EventLike.visitor_id == visitor_id,
-                    ).exists(),
-                )
-            ).one()
-            if not already_viewed:
-                # Deduplicated view count. Savepoint: a concurrent first view by the
-                # same visitor hits the unique constraint; treat it as already viewed
-                # instead of a 500.
-                try:
-                    with db.begin_nested():
-                        db.add(models.EventView(event_id=event_id, visitor_id=visitor_id))
-                        # SQL-side increment; Python `+= 1` loses concurrent updates.
-                        event.view_count = models.Event.view_count + 1
-                    first_view = True
-                except IntegrityError:
-                    pass
-
-        # Build the response before committing: a commit expires the event and its
-        # relationships, and reading them afterwards reloads each one.
         event_complex = map_event_to_response(event, has_liked=has_liked)
-        if first_view:
-            db.commit()
-
         return schemas.SingleEventResponse(success=True, data=event_complex)
             
     except HTTPException as he: # re-raise
@@ -579,6 +555,56 @@ def handle_events(event_id: str, request: Request, db: Session = Depends(databas
         db.rollback()
         raise HTTPException(500, detail="Internal server error")
     
+
+# Crawlers, link previewers and scripted clients. Search engines that run JavaScript
+# (Googlebot) would otherwise send the view request like a browser does.
+BOT_USER_AGENT = re.compile(
+    r"bot\b|bot/|crawl|spider|slurp|preview|externalhit|facebookcatalog|GoogleOther|Google-InspectionTool"
+    r"|WhatsApp|Discord|Embedly|Iframely|Pinterest|vkShare"
+    r"|HeadlessChrome|Lighthouse|PTST|curl/|wget|python-requests|python-httpx|aiohttp|Go-http-client|okhttp|axios|node-fetch|k6/",
+    re.I,
+)
+
+
+def is_bot(user_agent: Optional[str]) -> bool:
+    return not user_agent or bool(BOT_USER_AGENT.search(user_agent))
+
+
+@api.post("/events/{event_id}/view", response_model=schemas.EventViewResponse)
+@limiter.limit("60/minute")
+def record_event_view(event_id: str, request: Request, db: Session = Depends(database.get_db),
+                      token: str = Depends(verify_api_key)):
+    """Count one view per browser, sent by the event page once it has loaded."""
+    try:
+        visitor_id = str(uuid.UUID(request.headers.get("x-visitor-id", "")))
+    except ValueError:
+        return schemas.EventViewResponse(success=True, counted=False)
+    # The proxy passes the browser's User-Agent; its own fetch has Node's.
+    if is_bot(request.headers.get("x-client-user-agent")):
+        return schemas.EventViewResponse(success=True, counted=False)
+    try:
+        if not db.get(models.Event, event_id):
+            raise HTTPException(404, detail="Event not found")
+        try:
+            # The unique (event, visitor) index decides; a concurrent duplicate from the
+            # same browser rolls back this savepoint, including the counter update.
+            with db.begin_nested():
+                db.add(models.EventView(event_id=event_id, visitor_id=visitor_id))
+                # SQL-side increment; Python `+= 1` loses concurrent updates.
+                db.execute(update(models.Event).where(models.Event.id == event_id)
+                           .values(view_count=models.Event.view_count + 1))
+            counted = True
+        except IntegrityError:
+            counted = False
+        db.commit()
+        return schemas.EventViewResponse(success=True, counted=counted)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Error recording event view")
+        db.rollback()
+        raise HTTPException(500, detail="Internal server error")
+
 
 # get single club
 @api.get("/clubs/{club_id}", response_model=schemas.ClubApiResponse)

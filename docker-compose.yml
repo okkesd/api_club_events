@@ -3,6 +3,9 @@ services:
     image: okkesd/myapp-backend:latest
     container_name: backend
     restart: unless-stopped
+    # cgroup memory.low: on this 1 GB host the kernel reclaims (and swaps) other
+    # processes before these 200 MB, so an idle site does not stall on swap-ins.
+    mem_reservation: 200m
     environment:
       - DATABASE_URL=${DATABASE_URL}
       - ENVIRONMENT=production
@@ -38,6 +41,9 @@ services:
     image: okkesd/myapp-frontend:latest
     container_name: frontend
     restart: unless-stopped
+    # cgroup memory.low: on this 1 GB host the kernel reclaims (and swaps) other
+    # processes before these 200 MB, so an idle site does not stall on swap-ins.
+    mem_reservation: 200m
     environment:
       - NEXT_PUBLIC_API_URL=/api/proxy
       - BACKEND_URL=http://backend:4444
