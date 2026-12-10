@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily nginx latency report
+
+[Timer]
+OnCalendar=*-*-* 00:05:00 Europe/Istanbul
+Persistent=true
+AccuracySec=1min
+Unit=evenements-nginx-report.service
+
+[Install]
+WantedBy=timers.target

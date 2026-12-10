@@ -152,6 +152,8 @@ def require_admin(current_user: models.User = Depends(utils.get_current_user)) -
 
 from admin_metrics import build_router as build_metrics_router
 api.include_router(build_metrics_router(require_admin, verify_api_key))
+from ops_reports import build_router as build_ops_reports_router
+api.include_router(build_ops_reports_router(require_admin, verify_api_key))
 from site_metrics import build_router as build_site_metrics_router
 api.include_router(build_site_metrics_router(verify_api_key))
 from event_highlights import build_router as build_highlights_router
