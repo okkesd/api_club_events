@@ -490,3 +490,15 @@ class MetricSubscriber(Base):
     email_hash = Column(String(64), primary_key=True)
     # Null for pre-tracking subscribers: their original activation is unknown.
     first_activated_at = Column(DateTime)
+
+
+class OpsReport(Base):
+    """Daily operations reports generated on the server (e.g. nginx latency), shown in the admin panel."""
+    __tablename__ = "ops_reports"
+    __table_args__ = (UniqueConstraint("kind", "report_date", name="uq_ops_reports_kind_date"),)
+    id = Column(Integer, primary_key=True)
+    kind = Column(String(32), nullable=False, index=True)
+    report_date = Column(Date, nullable=False)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+    updated_at = Column(DateTime, nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))

@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily nginx latency report for the Evenements admin panel
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash @APP_DIR@/scripts/nginx-report-job.sh
+TimeoutStartSec=15min
+Nice=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=evenements-nginx-report
