@@ -17,7 +17,9 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-}
       - API_SECRET_KEY=${API_SECRET_KEY}
-      - NEXTJS_APP_URL=${FRONTEND_URL}
+      # Cache revalidation goes straight to the frontend container: the public URL
+      # redirects (301), which turns the POST into a GET and fails with 405.
+      - NEXTJS_APP_URL=http://frontend:3000
       - REVALIDATION_TOKEN=${REVALIDATION_TOKEN}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - JWT_EXPIRE_MINUTES=${JWT_EXPIRE_MINUTES:-60}
